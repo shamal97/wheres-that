@@ -370,7 +370,7 @@ function declination(latDeg, lonDeg, altKm, year) {
 {
 const $ = id => document.getElementById(id);
 const LS = 'wheresThat.v1';
-const defaults = { eye: 2, maxKm: 150, fov: 68, units: /^en-(US|LR|MM)/.test(navigator.language) ? 'imp' : 'met', dec: '', lock: false, manual: false, cal: 0, calAt: 0 };
+const defaults = { eyeOv: '', maxKm: 150, fov: 68, units: /^en-(US|LR|MM)/.test(navigator.language) ? 'imp' : 'met', dec: '', lock: false, manual: false, cal: 0, calAt: 0 };
 let cfg = { ...defaults };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch (e) {} };
@@ -383,6 +383,21 @@ const T = makeTerrain(url => new Promise((res, rej) => {
   img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); res(x.getImageData(0, 0, 256, 256).data); };
   img.onerror = rej; setTimeout(rej, 20000); img.src = url;
 }));
+
+/* ---------- height: GPS altitude minus terrain, averaged ---------- */
+const alts = [];                      // recent {alt, acc}
+const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function eyeInfo() {
+  if (cfg.eyeOv !== '' && isFinite(+cfg.eyeOv)) return { h: +cfg.eyeOv, src: 'set by you' };
+  const g = S.lat != null ? T.elev(S.lat, S.lon) : NaN;
+  if (alts.length && isFinite(g)) {
+    let w = 0, s = 0, a2 = 0;
+    for (const r of alts) { const k = 1 / (r.acc * r.acc); w += k; s += k * r.alt; }
+    const alt = s / w, acc = Math.sqrt(1 / w);
+    return { h: Math.max(1.6, alt - Math.max(0, g) + 1.2), src: 'GPS', acc, ground: g };
+  }
+  return { h: 1.6, src: 'estimate', ground: g };
+}
 
 /* ---------- formatting ---------- */
 const DIRS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -463,7 +478,7 @@ function hud() {
   else if (S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 15)) { cc.textContent = 'Compass ±' + (S.compassAcc < 0 ? '?' : Math.round(S.compassAcc)) + '° · wave in a figure 8'; cc.className = 'chip bad'; }
   else { cc.textContent = 'Compass' + (S.compassAcc != null ? ' ±' + Math.round(S.compassAcc) + '°' : ' on'); cc.className = 'chip ok'; }
   const hc = $('cHgt');
-  if (S.lat != null) { const g = T.elev(S.lat, S.lon); hc.hidden = false; hc.textContent = (isFinite(g) ? 'Ground ' + fmtH(Math.max(0, g)) + ' + ' : 'Eyes ') + fmtH(+cfg.eye || 0) + ' up'; }
+  if (S.lat != null) { const e = eyeInfo(); hc.hidden = false; hc.textContent = fmtH(e.h) + ' above ground' + (e.src === 'GPS' ? ' (GPS)' : e.src === 'estimate' ? ' (getting altitude…)' : ' (set by you)'); }
   const k = $('cCal');
   k.hidden = !cfg.calAt; if (cfg.calAt) { k.textContent = 'Calibrated ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°'; k.className = 'chip ok'; }
   requestAnimationFrame(hud);
@@ -499,7 +514,7 @@ async function locate(az, el) {
   last = { az, el, lat: S.lat, lon: S.lon };
   openSheet('Finding the spot…');
   $('rmain').textContent = 'Tracing your line of sight…'; $('rsub').textContent = card(az) + ' ' + az.toFixed(1) + '°, tilt ' + el.toFixed(2) + '°';
-  const q = { lat: S.lat, lon: S.lon, eyeH: +cfg.eye || 0, az, maxD: Math.max(1, +cfg.maxKm || 150) * 1000 };
+  const q = { lat: S.lat, lon: S.lon, eyeH: eyeInfo().h, az, maxD: Math.max(1, +cfg.maxKm || 150) * 1000 };
   let r, lo, hi;
   try {
     r = await castRay(T, { ...q, el });
@@ -603,7 +618,11 @@ function startGps() {
   navigator.geolocation.watchPosition(p => {
     if (S.manualPos) return;
     const first = S.lat == null;
+    if (S.lat != null && distance(S.lat, S.lon, p.coords.latitude, p.coords.longitude) > 50) alts.length = 0;   // moved: start over
     S.lat = p.coords.latitude; S.lon = p.coords.longitude; S.acc = p.coords.accuracy;
+    // iPhone reports altitude above sea level, which matches the terrain data
+    const al = p.coords.altitude, aa = p.coords.altitudeAccuracy;
+    if (iOS && al != null && aa != null && aa > 0 && aa <= 25) { alts.push({ alt: al, acc: aa }); if (alts.length > 40) alts.shift(); }
     if (first) { updDecl(); T.preload([[S.lat, S.lon]]); }
   }, e => toast('Location: ' + e.message + '. You can set your position on the map.'), { enableHighAccuracy: true, maximumAge: 5000 });
 }
@@ -685,8 +704,8 @@ document.querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
 
 /* ---------- settings ---------- */
 const fields = { sMax: 'maxKm', sFov: 'fov', sUnits: 'units', sDec: 'dec' };
-const eyeShow = () => { $('sEye').value = imp() ? Math.round(cfg.eye * 3.281 * 10) / 10 : cfg.eye; $('sEye').previousElementSibling.textContent = 'How high your eyes are above the ground where you stand, in ' + (imp() ? 'feet' : 'metres') + '. Add your floor height if you are on a balcony, roof or upper floor.'; };
-$('sEye').addEventListener('change', () => { const v = +$('sEye').value; if (isFinite(v)) { cfg.eye = imp() ? v / 3.281 : v; save(); } });
+const eyeShow = () => { $('sEye').value = cfg.eyeOv === '' ? '' : (imp() ? Math.round(cfg.eyeOv * 3.281 * 10) / 10 : cfg.eyeOv); $('sEye').placeholder = 'Automatic from GPS'; $('sEye').previousElementSibling.textContent = 'Height above the ground is worked out automatically from GPS altitude. Only type a number (' + (imp() ? 'feet' : 'metres') + ') if it looks wrong; clear it to go back to automatic.'; };
+$('sEye').addEventListener('change', () => { const s = $('sEye').value.trim(), v = +s; cfg.eyeOv = s === '' || !isFinite(v) ? '' : (imp() ? v / 3.281 : v); save(); });
 function applyCfg() {
   for (const [id, k] of Object.entries(fields)) $(id).value = cfg[k];
   eyeShow();
