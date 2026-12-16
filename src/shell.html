@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Where's that?</title>
+<meta name="description" content="Point your phone's camera at a distant spot, tap it, and see where it is on a map. Uses GPS, compass, tilt and terrain elevation data to trace your line of sight.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+:root{--bg:#0b0f14;--panel:#121820;--line:#26303c;--ink:#f3f5f7;--mute:#9aa6b2;--acc:#ff4d2e;--blue:#3d8bff;
+  --st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 Inter,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+h1,h2,.big{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input,select{font:16px Inter,sans-serif;color:var(--ink);background:#0b0f14;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+a{color:#ffb4a5}
+#cam{position:fixed;inset:0;background:#000;touch-action:none}
+#video,#frozen{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#frozen{display:none}
+#cam.frozen #frozen{display:block}
+#cross{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;pointer-events:none}
+#tapmark{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid var(--acc);border-radius:50%;box-shadow:0 0 0 2px #0008;display:none;pointer-events:none}
+#hud{position:absolute;left:0;right:0;top:0;padding:calc(var(--st) + 10px) 14px 26px;background:linear-gradient(#000a,#0000);display:flex;justify-content:space-between;align-items:flex-start;gap:10px;pointer-events:none}
+#hdg{font-size:40px;line-height:1;letter-spacing:-.5px}
+#hdg small{font-size:18px;color:var(--mute);margin-left:6px}
+#pitch{color:var(--mute);font-size:15px;margin-top:4px}
+#chips{display:flex;flex-direction:column;gap:5px;align-items:flex-end}
+.chip{font-size:13px;padding:3px 9px;border-radius:99px;background:#000a;border:1px solid #fff2;white-space:nowrap}
+.chip.bad{border-color:var(--acc);color:#ffb4a5}.chip.ok{border-color:#3d8bff88}
+#hint{position:absolute;left:50%;top:calc(50% + 52px);transform:translateX(-50%);font-size:14px;padding:6px 12px;border-radius:99px;background:#000b;white-space:nowrap;pointer-events:none}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:18px 12px calc(var(--sb) + 14px);background:linear-gradient(#0000,#000c 40%);display:flex;justify-content:space-around;align-items:center}
+.ib{display:flex;flex-direction:column;align-items:center;gap:3px;background:none;min-width:58px;min-height:52px;font-size:12px;color:#dfe4e8}
+.ib svg{width:26px;height:26px}
+.ib.on{color:var(--acc)}
+#go{width:76px;height:76px;border-radius:50%;background:var(--acc);border:4px solid #fff;box-shadow:0 2px 12px #0008;display:grid;place-items:center}
+#go svg{width:34px;height:34px}
+#manual{position:absolute;left:12px;right:12px;bottom:calc(var(--sb) + 118px);background:#000c;border-radius:14px;padding:10px 14px;display:none;font-size:14px}
+#manual label{display:grid;grid-template-columns:5.5em 1fr 4em;align-items:center;gap:8px}
+#manual input{padding:0;accent-color:var(--acc)}
+.manual #manual{display:block}
+/* map sheet */
+#sheet{position:fixed;left:0;right:0;bottom:0;height:88%;background:var(--panel);border-radius:18px 18px 0 0;transform:translateY(105%);transition:transform .28s ease;display:flex;flex-direction:column;z-index:20;box-shadow:0 -6px 30px #0009}
+#sheet.open{transform:none}
+#sheethead{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 16px}
+#sheethead h2{margin:0;font-size:19px;flex:1}
+.x{width:44px;height:44px;border-radius:50%;background:#ffffff12;display:grid;place-items:center}
+#mapwrap{position:relative;flex:1 1 auto;min-height:42%}
+#map{position:absolute;inset:0;background:#1a2129}
+#pickbanner{position:absolute;left:10px;right:10px;top:10px;z-index:500;background:var(--acc);color:#fff;font-weight:600;padding:10px 12px;border-radius:12px;display:none;text-align:center}
+#pickbanner.on{display:block}
+#result{overflow:auto;padding:12px 16px calc(var(--sb) + 14px);flex:0 1 auto;max-height:50%}
+#rmain{font-size:26px;line-height:1.15}
+#rsub{color:var(--mute);font-size:14px;margin:4px 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.btn{min-height:44px;padding:0 14px;border-radius:12px;background:#ffffff14;display:inline-flex;align-items:center;gap:6px;font-size:15px;text-decoration:none;color:var(--ink)}
+.btn.p{background:var(--acc);color:#fff;font-weight:600}
+.nud{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.nud .btn{justify-content:center;padding:0 6px;font-size:14px}
+#prof{width:100%;height:120px;display:block;margin-top:8px;border-radius:10px;background:#0b0f14}
+.note{font-size:13px;color:var(--mute)}
+/* panels */
+.panel{position:fixed;inset:0;z-index:40;background:#000a;display:none;align-items:flex-end;justify-content:center}
+.panel.open{display:flex}
+.card{background:var(--panel);width:100%;max-width:560px;max-height:92%;overflow:auto;border-radius:18px 18px 0 0;padding:18px 18px calc(var(--sb) + 18px)}
+.card h2{margin:0 0 10px;font-size:22px;display:flex;justify-content:space-between;align-items:center}
+.f{display:grid;gap:4px;margin:12px 0}
+.f span{font-size:14px;color:var(--mute)}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+/* start */
+#start{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;justify-content:flex-end;padding:calc(var(--st) + 24px) 22px calc(var(--sb) + 26px);overflow:auto}
+#start.gone{display:none}
+#art{flex:1;min-height:180px;display:grid;place-items:center}
+#art svg{width:min(100%,420px);height:auto}
+#start h1{font-size:44px;line-height:1.05;margin:10px 0 8px;letter-spacing:-1px}
+#start p{color:#c3cbd3;margin:0 0 10px;max-width:34em}
+#start ol{color:#c3cbd3;padding-left:1.2em;margin:0 0 18px}
+#startbtn{width:100%;max-width:420px;min-height:56px;border-radius:16px;background:var(--acc);color:#fff;font-size:18px;font-weight:600}
+#warn{color:#ffb4a5;font-size:14px}
+#toast{position:fixed;left:50%;top:calc(var(--st) + 84px);transform:translateX(-50%);z-index:80;background:#000d;border:1px solid #fff2;padding:10px 14px;border-radius:12px;font-size:14px;max-width:90%;display:none;text-align:center}
+.leaflet-container{font:13px Inter,sans-serif}
+@media (prefers-reduced-motion:reduce){#sheet{transition:none}}
+</style>
+</head>
+<body>
+<div id="start">
+  <div id="art">
+    <svg viewBox="0 0 420 220" role="img" aria-label="A line of sight from a phone to a distant peak">
+      <path d="M0 175 L70 150 L120 160 L190 110 L240 135 L300 70 L345 105 L420 90 L420 220 L0 220Z" fill="#17202a"/>
+      <path d="M0 195 L90 178 L160 188 L230 160 L320 178 L420 165 L420 220 L0 220Z" fill="#202b37"/>
+      <line x1="40" y1="182" x2="300" y2="72" stroke="#ff4d2e" stroke-width="2.5" stroke-dasharray="7 6"/>
+      <circle cx="300" cy="72" r="9" fill="none" stroke="#ff4d2e" stroke-width="3"/><circle cx="300" cy="72" r="3" fill="#ff4d2e"/>
+      <rect x="28" y="168" width="22" height="34" rx="4" fill="#f3f5f7"/><rect x="31" y="172" width="16" height="24" rx="2" fill="#0b0f14"/>
+    </svg>
+  </div>
+  <h1>Where's that?</h1>
+  <p>Hold up your phone, point at a spot you can see in the distance, and find it on the map.</p>
+  <ol>
+    <li>Aim the crosshair at the spot (or tap it on screen).</li>
+    <li>The app traces your line of sight over the terrain.</li>
+    <li>It shows where that line meets the ground.</li>
+  </ol>
+  <p id="warn"></p>
+  <button id="startbtn">Start camera and compass</button>
+</div>
+
+<div id="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="frozen"></canvas>
+  <svg id="cross" viewBox="0 0 64 64" fill="none" stroke="#ff4d2e" stroke-width="2.5"><circle cx="32" cy="32" r="14" stroke="#fff" stroke-opacity=".9"/><path d="M32 2v18M32 44v18M2 32h18M44 32h18"/><circle cx="32" cy="32" r="1.8" fill="#ff4d2e"/></svg>
+  <div id="tapmark"></div>
+  <div id="hint">Aim at a spot, then press the red button</div>
+  <div id="hud">
+    <div><div id="hdg" class="big">—</div><div id="pitch">Waiting for sensors</div></div>
+    <div id="chips"><span class="chip" id="cGps">GPS …</span><span class="chip" id="cCmp">Compass …</span><span class="chip" id="cCal" hidden></span></div>
+  </div>
+  <div id="manual">
+    <label>Heading <input id="mHdg" type="range" min="0" max="360" step=".1" value="0"><b id="mHdgV">0°</b></label>
+    <label>Tilt <input id="mPit" type="range" min="-10" max="10" step=".05" value="0"><b id="mPitV">0°</b></label>
+  </div>
+  <div id="bar">
+    <button class="ib" id="bMap" aria-label="Map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Zm0 0v14m6-12v14"/></svg>Map</button>
+    <button class="ib" id="bFreeze" aria-label="Freeze frame"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><span>Freeze</span></button>
+    <button id="go" aria-label="Locate the spot under the crosshair"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="12" cy="12" r="6"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5"/></svg></button>
+    <button class="ib" id="bCal" aria-label="Calibrate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg>Calibrate</button>
+    <button class="ib" id="bSet" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings</button>
+  </div>
+</div>
+
+<div id="sheet" aria-label="Map and result">
+  <div id="sheethead"><h2 id="shTitle">Map</h2><button class="x" id="shClose" aria-label="Close map"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="mapwrap"><div id="map"></div><div id="pickbanner"></div></div>
+  <div id="result">
+    <div id="rmain" class="big">No spot yet</div>
+    <div id="rsub">Aim at something and press the red button.</div>
+    <div id="rmore" hidden>
+      <div class="row"><a class="btn p" id="aApple" target="_blank" rel="noopener">Apple Maps</a><a class="btn" id="aGoogle" target="_blank" rel="noopener">Google Maps</a><button class="btn" id="bCopy">Copy coordinates</button></div>
+      <div class="note" style="margin-top:10px">Not quite right? Nudge the line and it re-traces:</div>
+      <div class="nud" style="margin-top:6px">
+        <button class="btn" data-n="az:-0.5">◀ 0.5°</button><button class="btn" data-n="az:0.5">0.5° ▶</button>
+        <button class="btn" data-n="el:0.05">Farther</button><button class="btn" data-n="el:-0.05">Nearer</button>
+      </div>
+      <canvas id="prof" aria-label="Terrain profile along your line of sight"></canvas>
+      <div class="note" id="profNote">Side view of the terrain along your line of sight. Bright ground is visible from where you stand; the red line is your aim.</div>
+    </div>
+    <div class="row" id="manRow" hidden><button class="btn" id="bSetPos">Set my position on the map</button></div>
+  </div>
+</div>
+
+<div class="panel" id="pSet"><div class="card">
+  <h2>Settings <button class="x" data-close aria-label="Close settings"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
+  <label class="f"><span>Your eye height above the ground (balcony, roof, hill top…)</span><input id="sEye" type="number" inputmode="decimal" step="any"></label>
+  <label class="f"><span>Look up to this far (km)</span><input id="sMax" type="number" inputmode="decimal" min="1" max="300" step="any"></label>
+  <label class="f"><span>Camera field of view across the long side (°). Only matters when you tap away from the crosshair.</span><input id="sFov" type="number" inputmode="decimal" min="20" max="120" step="any"></label>
+  <label class="f"><span>Units</span><select id="sUnits"><option value="imp">Miles and feet</option><option value="met">Kilometres and metres</option></select></label>
+  <label class="f"><span id="sDecLbl">Magnetic declination</span><input id="sDec" type="number" inputmode="decimal" step="any" placeholder="Automatic"></label>
+  <label class="chk"><input id="sLock" type="checkbox"> After calibrating, hold heading on the gyro (ignore compass wobble)</label>
+  <label class="chk"><input id="sMan" type="checkbox"> Manual mode (set heading and tilt by hand, for computers)</label>
+  <div class="row"><button class="btn" id="bResetCal">Clear calibration</button></div>
+  <p class="note">Map data © OpenStreetMap contributors, OpenTopoMap, Esri. Terrain: Mapzen/AWS Terrain Tiles. Declination: NOAA World Magnetic Model 2025.</p>
+</div></div>
+
+<div class="panel" id="pCal"><div class="card">
+  <h2>Calibrate the compass <button class="x" data-close aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
+  <p>Phone compasses are often a few degrees off, which moves a far-away spot a long way. Fix it once with a landmark you can see <b>and</b> find on the map (a peak, tower, bridge, building).</p>
+  <ol><li>Put the crosshair exactly on the landmark.</li><li>Press <b>Take reading</b> and hold still.</li><li>Tap the landmark's spot on the map.</li></ol>
+  <p class="note">Tip: if the compass chip says it is off, wave the phone in a figure 8 first, and stand away from cars and metal railings.</p>
+  <div class="row"><button class="btn p" id="bTake">Take reading</button></div>
+</div></div>
+
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+/*CORE*/
+</script>
+<script src="app.js"></script>
+</body>
+</html>

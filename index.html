@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Where's that?</title>
+<meta name="description" content="Point your phone's camera at a distant spot, tap it, and see where it is on a map. Uses GPS, compass, tilt and terrain elevation data to trace your line of sight.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+:root{--bg:#0b0f14;--panel:#121820;--line:#26303c;--ink:#f3f5f7;--mute:#9aa6b2;--acc:#ff4d2e;--blue:#3d8bff;
+  --st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 Inter,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+h1,h2,.big{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input,select{font:16px Inter,sans-serif;color:var(--ink);background:#0b0f14;border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+a{color:#ffb4a5}
+#cam{position:fixed;inset:0;background:#000;touch-action:none}
+#video,#frozen{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#frozen{display:none}
+#cam.frozen #frozen{display:block}
+#cross{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;pointer-events:none}
+#tapmark{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid var(--acc);border-radius:50%;box-shadow:0 0 0 2px #0008;display:none;pointer-events:none}
+#hud{position:absolute;left:0;right:0;top:0;padding:calc(var(--st) + 10px) 14px 26px;background:linear-gradient(#000a,#0000);display:flex;justify-content:space-between;align-items:flex-start;gap:10px;pointer-events:none}
+#hdg{font-size:40px;line-height:1;letter-spacing:-.5px}
+#hdg small{font-size:18px;color:var(--mute);margin-left:6px}
+#pitch{color:var(--mute);font-size:15px;margin-top:4px}
+#chips{display:flex;flex-direction:column;gap:5px;align-items:flex-end}
+.chip{font-size:13px;padding:3px 9px;border-radius:99px;background:#000a;border:1px solid #fff2;white-space:nowrap}
+.chip.bad{border-color:var(--acc);color:#ffb4a5}.chip.ok{border-color:#3d8bff88}
+#hint{position:absolute;left:50%;top:calc(50% + 52px);transform:translateX(-50%);font-size:14px;padding:6px 12px;border-radius:99px;background:#000b;white-space:nowrap;pointer-events:none}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:18px 12px calc(var(--sb) + 14px);background:linear-gradient(#0000,#000c 40%);display:flex;justify-content:space-around;align-items:center}
+.ib{display:flex;flex-direction:column;align-items:center;gap:3px;background:none;min-width:58px;min-height:52px;font-size:12px;color:#dfe4e8}
+.ib svg{width:26px;height:26px}
+.ib.on{color:var(--acc)}
+#go{width:76px;height:76px;border-radius:50%;background:var(--acc);border:4px solid #fff;box-shadow:0 2px 12px #0008;display:grid;place-items:center}
+#go svg{width:34px;height:34px}
+#manual{position:absolute;left:12px;right:12px;bottom:calc(var(--sb) + 118px);background:#000c;border-radius:14px;padding:10px 14px;display:none;font-size:14px}
+#manual label{display:grid;grid-template-columns:5.5em 1fr 4em;align-items:center;gap:8px}
+#manual input{padding:0;accent-color:var(--acc)}
+.manual #manual{display:block}
+/* map sheet */
+#sheet{position:fixed;left:0;right:0;bottom:0;height:88%;background:var(--panel);border-radius:18px 18px 0 0;transform:translateY(105%);transition:transform .28s ease;display:flex;flex-direction:column;z-index:20;box-shadow:0 -6px 30px #0009}
+#sheet.open{transform:none}
+#sheethead{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 16px}
+#sheethead h2{margin:0;font-size:19px;flex:1}
+.x{width:44px;height:44px;border-radius:50%;background:#ffffff12;display:grid;place-items:center}
+#mapwrap{position:relative;flex:1 1 auto;min-height:42%}
+#map{position:absolute;inset:0;background:#1a2129}
+#pickbanner{position:absolute;left:10px;right:10px;top:10px;z-index:500;background:var(--acc);color:#fff;font-weight:600;padding:10px 12px;border-radius:12px;display:none;text-align:center}
+#pickbanner.on{display:block}
+#result{overflow:auto;padding:12px 16px calc(var(--sb) + 14px);flex:0 1 auto;max-height:50%}
+#rmain{font-size:26px;line-height:1.15}
+#rsub{color:var(--mute);font-size:14px;margin:4px 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.btn{min-height:44px;padding:0 14px;border-radius:12px;background:#ffffff14;display:inline-flex;align-items:center;gap:6px;font-size:15px;text-decoration:none;color:var(--ink)}
+.btn.p{background:var(--acc);color:#fff;font-weight:600}
+.nud{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.nud .btn{justify-content:center;padding:0 6px;font-size:14px}
+#prof{width:100%;height:120px;display:block;margin-top:8px;border-radius:10px;background:#0b0f14}
+.note{font-size:13px;color:var(--mute)}
+/* panels */
+.panel{position:fixed;inset:0;z-index:40;background:#000a;display:none;align-items:flex-end;justify-content:center}
+.panel.open{display:flex}
+.card{background:var(--panel);width:100%;max-width:560px;max-height:92%;overflow:auto;border-radius:18px 18px 0 0;padding:18px 18px calc(var(--sb) + 18px)}
+.card h2{margin:0 0 10px;font-size:22px;display:flex;justify-content:space-between;align-items:center}
+.f{display:grid;gap:4px;margin:12px 0}
+.f span{font-size:14px;color:var(--mute)}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+/* start */
+#start{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;justify-content:flex-end;padding:calc(var(--st) + 24px) 22px calc(var(--sb) + 26px);overflow:auto}
+#start.gone{display:none}
+#art{flex:1;min-height:180px;display:grid;place-items:center}
+#art svg{width:min(100%,420px);height:auto}
+#start h1{font-size:44px;line-height:1.05;margin:10px 0 8px;letter-spacing:-1px}
+#start p{color:#c3cbd3;margin:0 0 10px;max-width:34em}
+#start ol{color:#c3cbd3;padding-left:1.2em;margin:0 0 18px}
+#startbtn{width:100%;max-width:420px;min-height:56px;border-radius:16px;background:var(--acc);color:#fff;font-size:18px;font-weight:600}
+#warn{color:#ffb4a5;font-size:14px}
+#toast{position:fixed;left:50%;top:calc(var(--st) + 84px);transform:translateX(-50%);z-index:80;background:#000d;border:1px solid #fff2;padding:10px 14px;border-radius:12px;font-size:14px;max-width:90%;display:none;text-align:center}
+.leaflet-container{font:13px Inter,sans-serif}
+@media (prefers-reduced-motion:reduce){#sheet{transition:none}}
+</style>
+</head>
+<body>
+<div id="start">
+  <div id="art">
+    <svg viewBox="0 0 420 220" role="img" aria-label="A line of sight from a phone to a distant peak">
+      <path d="M0 175 L70 150 L120 160 L190 110 L240 135 L300 70 L345 105 L420 90 L420 220 L0 220Z" fill="#17202a"/>
+      <path d="M0 195 L90 178 L160 188 L230 160 L320 178 L420 165 L420 220 L0 220Z" fill="#202b37"/>
+      <line x1="40" y1="182" x2="300" y2="72" stroke="#ff4d2e" stroke-width="2.5" stroke-dasharray="7 6"/>
+      <circle cx="300" cy="72" r="9" fill="none" stroke="#ff4d2e" stroke-width="3"/><circle cx="300" cy="72" r="3" fill="#ff4d2e"/>
+      <rect x="28" y="168" width="22" height="34" rx="4" fill="#f3f5f7"/><rect x="31" y="172" width="16" height="24" rx="2" fill="#0b0f14"/>
+    </svg>
+  </div>
+  <h1>Where's that?</h1>
+  <p>Hold up your phone, point at a spot you can see in the distance, and find it on the map.</p>
+  <ol>
+    <li>Aim the crosshair at the spot (or tap it on screen).</li>
+    <li>The app traces your line of sight over the terrain.</li>
+    <li>It shows where that line meets the ground.</li>
+  </ol>
+  <p id="warn"></p>
+  <button id="startbtn">Start camera and compass</button>
+</div>
+
+<div id="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="frozen"></canvas>
+  <svg id="cross" viewBox="0 0 64 64" fill="none" stroke="#ff4d2e" stroke-width="2.5"><circle cx="32" cy="32" r="14" stroke="#fff" stroke-opacity=".9"/><path d="M32 2v18M32 44v18M2 32h18M44 32h18"/><circle cx="32" cy="32" r="1.8" fill="#ff4d2e"/></svg>
+  <div id="tapmark"></div>
+  <div id="hint">Aim at a spot, then press the red button</div>
+  <div id="hud">
+    <div><div id="hdg" class="big">—</div><div id="pitch">Waiting for sensors</div></div>
+    <div id="chips"><span class="chip" id="cGps">GPS …</span><span class="chip" id="cCmp">Compass …</span><span class="chip" id="cCal" hidden></span></div>
+  </div>
+  <div id="manual">
+    <label>Heading <input id="mHdg" type="range" min="0" max="360" step=".1" value="0"><b id="mHdgV">0°</b></label>
+    <label>Tilt <input id="mPit" type="range" min="-10" max="10" step=".05" value="0"><b id="mPitV">0°</b></label>
+  </div>
+  <div id="bar">
+    <button class="ib" id="bMap" aria-label="Map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Zm0 0v14m6-12v14"/></svg>Map</button>
+    <button class="ib" id="bFreeze" aria-label="Freeze frame"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><span>Freeze</span></button>
+    <button id="go" aria-label="Locate the spot under the crosshair"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="12" cy="12" r="6"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5"/></svg></button>
+    <button class="ib" id="bCal" aria-label="Calibrate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></svg>Calibrate</button>
+    <button class="ib" id="bSet" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings</button>
+  </div>
+</div>
+
+<div id="sheet" aria-label="Map and result">
+  <div id="sheethead"><h2 id="shTitle">Map</h2><button class="x" id="shClose" aria-label="Close map"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="mapwrap"><div id="map"></div><div id="pickbanner"></div></div>
+  <div id="result">
+    <div id="rmain" class="big">No spot yet</div>
+    <div id="rsub">Aim at something and press the red button.</div>
+    <div id="rmore" hidden>
+      <div class="row"><a class="btn p" id="aApple" target="_blank" rel="noopener">Apple Maps</a><a class="btn" id="aGoogle" target="_blank" rel="noopener">Google Maps</a><button class="btn" id="bCopy">Copy coordinates</button></div>
+      <div class="note" style="margin-top:10px">Not quite right? Nudge the line and it re-traces:</div>
+      <div class="nud" style="margin-top:6px">
+        <button class="btn" data-n="az:-0.5">◀ 0.5°</button><button class="btn" data-n="az:0.5">0.5° ▶</button>
+        <button class="btn" data-n="el:0.05">Farther</button><button class="btn" data-n="el:-0.05">Nearer</button>
+      </div>
+      <canvas id="prof" aria-label="Terrain profile along your line of sight"></canvas>
+      <div class="note" id="profNote">Side view of the terrain along your line of sight. Bright ground is visible from where you stand; the red line is your aim.</div>
+    </div>
+    <div class="row" id="manRow" hidden><button class="btn" id="bSetPos">Set my position on the map</button></div>
+  </div>
+</div>
+
+<div class="panel" id="pSet"><div class="card">
+  <h2>Settings <button class="x" data-close aria-label="Close settings"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
+  <label class="f"><span>Your eye height above the ground (balcony, roof, hill top…)</span><input id="sEye" type="number" inputmode="decimal" step="any"></label>
+  <label class="f"><span>Look up to this far (km)</span><input id="sMax" type="number" inputmode="decimal" min="1" max="300" step="any"></label>
+  <label class="f"><span>Camera field of view across the long side (°). Only matters when you tap away from the crosshair.</span><input id="sFov" type="number" inputmode="decimal" min="20" max="120" step="any"></label>
+  <label class="f"><span>Units</span><select id="sUnits"><option value="imp">Miles and feet</option><option value="met">Kilometres and metres</option></select></label>
+  <label class="f"><span id="sDecLbl">Magnetic declination</span><input id="sDec" type="number" inputmode="decimal" step="any" placeholder="Automatic"></label>
+  <label class="chk"><input id="sLock" type="checkbox"> After calibrating, hold heading on the gyro (ignore compass wobble)</label>
+  <label class="chk"><input id="sMan" type="checkbox"> Manual mode (set heading and tilt by hand, for computers)</label>
+  <div class="row"><button class="btn" id="bResetCal">Clear calibration</button></div>
+  <p class="note">Map data © OpenStreetMap contributors, OpenTopoMap, Esri. Terrain: Mapzen/AWS Terrain Tiles. Declination: NOAA World Magnetic Model 2025.</p>
+</div></div>
+
+<div class="panel" id="pCal"><div class="card">
+  <h2>Calibrate the compass <button class="x" data-close aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
+  <p>Phone compasses are often a few degrees off, which moves a far-away spot a long way. Fix it once with a landmark you can see <b>and</b> find on the map (a peak, tower, bridge, building).</p>
+  <ol><li>Put the crosshair exactly on the landmark.</li><li>Press <b>Take reading</b> and hold still.</li><li>Tap the landmark's spot on the map.</li></ol>
+  <p class="note">Tip: if the compass chip says it is off, wave the phone in a figure 8 first, and stand away from cars and metal railings.</p>
+  <div class="row"><button class="btn p" id="bTake">Take reading</button></div>
+</div></div>
+
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+//#CORE
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const R_E = 6371008.8;      // mean earth radius, m
+const K_REF = 0.13;         // standard atmospheric refraction coefficient
+const wrap360 = a => ((a % 360) + 360) % 360;
+const wrap180 = a => { a = wrap360(a); return a > 180 ? a - 360 : a; };
+
+/* ---------- device orientation ---------- */
+// W3C DeviceOrientation: R = Rz(alpha) * Rx(beta) * Ry(gamma); maps device frame
+// (x right, y top, z out of screen) to earth frame (x east, y north, z up).
+function rotMat(al, be, ga) {
+  const a = al * D2R, b = be * D2R, g = ga * D2R;
+  const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+  return [
+    [ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg],
+    [sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg],
+    [-cb * sg, sb, cb * cg]
+  ];
+}
+const mulMV = (M, v) => [0, 1, 2].map(i => M[i][0] * v[0] + M[i][1] * v[1] + M[i][2] * v[2]);
+// azimuth clockwise from the frame's north, elevation above horizontal, degrees
+function azEl(e) {
+  return { az: wrap360(Math.atan2(e[0], e[1]) * R2D), el: Math.atan2(e[2], Math.hypot(e[0], e[1])) * R2D };
+}
+// a point on screen relative to its centre (right = a, up = b, in camera pixels) with focal length f,
+// screen rotated by `angle` degrees (screen.orientation.angle) -> ray in the device frame
+function screenRay(a, b, f, angle) {
+  const t = (angle || 0) * D2R, c = Math.cos(t), s = Math.sin(t);
+  return [a * c + b * s, -a * s + b * c, -f];
+}
+
+/* ---------- geodesy ---------- */
+function destPoint(lat, lon, brg, d) {
+  const p1 = lat * D2R, l1 = lon * D2R, t = brg * D2R, dr = d / R_E;
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(dr) + Math.cos(p1) * Math.sin(dr) * Math.cos(t));
+  const l2 = l1 + Math.atan2(Math.sin(t) * Math.sin(dr) * Math.cos(p1), Math.cos(dr) - Math.sin(p1) * Math.sin(p2));
+  return [p2 * R2D, ((l2 * R2D + 540) % 360) - 180];
+}
+function distance(lat1, lon1, lat2, lon2) {
+  const p1 = lat1 * D2R, p2 = lat2 * D2R, dp = p2 - p1, dl = (lon2 - lon1) * D2R;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * R_E * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function bearingTo(lat1, lon1, lat2, lon2) {
+  const p1 = lat1 * D2R, p2 = lat2 * D2R, dl = (lon2 - lon1) * D2R;
+  return wrap360(Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) * R2D);
+}
+// how far the earth's surface drops below a level line at distance d (with refraction)
+const drop = d => d * d * (1 - K_REF) / (2 * R_E);
+
+/* ---------- terrain (Terrarium elevation tiles, ~30 m at zoom 12) ---------- */
+const TILE_Z = 12;
+const tileUrl = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+function makeTerrain(loadTile) {           // loadTile(url) -> Promise<Uint8ClampedArray RGBA 256x256>
+  const cache = new Map();
+  const n = 2 ** TILE_Z;
+  const px = (lat, lon) => {
+    const s = Math.sin(lat * D2R);
+    return [(lon + 180) / 360 * n * 256, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n * 256];
+  };
+  const key = (x, y) => x + '/' + y;
+  function ensure(x, y) {
+    x = ((x % n) + n) % n;
+    const k = key(x, y);
+    if (!cache.has(k)) {
+      const entry = { data: null };
+      entry.p = loadTile(tileUrl(TILE_Z, x, y)).then(d => { entry.data = d; }, () => { entry.data = 'err'; });
+      cache.set(k, entry);
+    }
+    return cache.get(k);
+  }
+  function raw(X, Y) {
+    const tx = Math.floor(X / 256), ty = Math.floor(Y / 256);
+    const e = cache.get(key(((tx % n) + n) % n, ty));
+    if (!e || !e.data || e.data === 'err') return NaN;
+    const i = ((Y - ty * 256) * 256 + (X - tx * 256)) * 4, d = e.data;
+    return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768;
+  }
+  function elev(lat, lon) {             // bilinear, synchronous; NaN if tile missing
+    const [x, y] = px(lat, lon);
+    const x0 = Math.floor(x - 0.5), y0 = Math.floor(y - 0.5), fx = x - 0.5 - x0, fy = y - 0.5 - y0;
+    const a = raw(x0, y0), b = raw(x0 + 1, y0), c = raw(x0, y0 + 1), d = raw(x0 + 1, y0 + 1);
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  }
+  async function preload(points) {
+    const ps = [];
+    for (const [lat, lon] of points) {
+      const [x, y] = px(lat, lon);
+      const tx = Math.floor(x / 256), ty = Math.floor(y / 256);
+      for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) {
+        // neighbours only when close to a tile edge
+        const ex = x - tx * 256, ey = y - ty * 256;
+        if ((dx === -1 && ex > 2) || (dx === 1 && ex < 254) || (dy === -1 && ey > 2) || (dy === 1 && ey < 254)) continue;
+        ps.push(ensure(tx + dx, ty + dy).p);
+      }
+    }
+    await Promise.all(ps);
+  }
+  return { elev, preload };
+}
+
+/* ---------- line of sight ---------- */
+// Walk a ray from the observer outwards until it meets the ground.
+async function castRay(T, o) {
+  const { lat, lon, eyeH, az, el, maxD } = o;
+  const step = d => Math.max(12, Math.min(120, d / 250));
+  const dists = [];
+  for (let d = 20; d <= maxD; d += step(d)) dists.push(d);
+  const pts = dists.map(d => destPoint(lat, lon, az, d));
+  await T.preload([[lat, lon], ...pts.filter((_, i) => i % 4 === 0), pts[pts.length - 1]]);
+  const g0 = T.elev(lat, lon);
+  const h0 = (isFinite(g0) ? g0 : 0) + eyeH;
+  const tanEl = Math.tan(el * D2R);
+  const rayH = d => h0 + d * tanEl - drop(d);
+  const profile = [];
+  let prevD = 0, hit = null, maxAngle = -90, gaps = 0;
+  for (let i = 0; i < dists.length; i++) {
+    const d = dists[i], [la, lo] = pts[i];
+    let g = T.elev(la, lo);
+    if (!isFinite(g)) { gaps++; prevD = d; continue; }
+    g = Math.max(g, 0);                                         // sea surface, not sea floor
+    const visAngle = Math.atan2(g - drop(d) - h0, d) * R2D;    // angle up to this bit of ground
+    const visible = visAngle > maxAngle;
+    if (visible) maxAngle = visAngle;
+    profile.push({ d, g: g - drop(d), visible });
+    if (rayH(d) <= g) {
+      let a = prevD, b = d;                       // refine the crossing
+      for (let k = 0; k < 12; k++) {
+        const m = (a + b) / 2, [ml, mo] = destPoint(lat, lon, az, m), mg = Math.max(0, T.elev(ml, mo));
+        if (isFinite(mg) && rayH(m) <= mg) b = m; else a = m;
+      }
+      const [hl, ho] = destPoint(lat, lon, az, b);
+      hit = { lat: hl, lon: ho, d: b, ground: T.elev(hl, ho) };
+      break;
+    }
+    prevD = d;
+  }
+  return { hit, h0, ground0: g0, profile, gaps, horizonAngle: maxAngle };
+}
+
+/* ---------- magnetic declination (World Magnetic Model 2025, valid 2025-2030) ---------- */
+const WMM = {epoch:2025,g:[0,-29351.8,-1410.8,-2556.6,2951.1,1649.3,1361,-2404.1,1243.8,453.6,895,799.5,55.7,-281.1,12.1,-233.2,368.9,187.2,-138.7,-142,20.9,64.4,63.8,76.9,-115.7,-40.9,14.9,-60.7,79.5,-77,-8.8,59.3,15.8,2.5,-11.1,14.2,23.2,10.8,-17.5,2,-21.7,16.9,15,-16.8,0.9,4.6,7.8,3,-0.2,-2.5,-13.1,2.4,8.6,-8.7,-12.9,-1.3,-6.4,0.2,2,-1,-0.6,-0.9,1.5,0.9,-2.7,-3.9,2.9,-1.5,-2.5,2.4,-0.6,-0.1,-0.6,-0.1,1.1,-1,-0.2,2.6,-2,-0.2,0.3,1.2,-1.3,0.6,0.6,0.5,-0.1,-0.4,-0.2,-1.3,-0.7],h:[0,0,4545.4,0,-3133.6,-815.1,0,-56.6,237.5,-549.5,0,278.6,-133.9,212,-375.6,0,45.4,220.2,-122.9,43,106.1,0,-18.4,16.8,48.8,-59.8,10.9,72.7,0,-48.9,-14.4,-1,23.4,-7.4,-25.1,-2.3,0,7.1,-12.6,11.4,-9.7,12.7,0.7,-5.2,3.9,0,-24.8,12.2,8.3,-3.3,-5.2,7.2,-0.6,0.8,10,0,3.3,0,2.4,5.3,-9.1,0.4,-4.2,-3.8,0.9,-9.1,0,0,2.9,-0.6,0.2,0.5,-0.3,-1.2,-1.7,-2.9,-1.8,-2.3,0,-1.3,0.7,1,-1.4,0,0.6,-0.1,0.8,0.1,-1,0.1,0.2],gd:[0,12,9.7,-11.6,-5.2,-8,-1.3,-4.2,0.4,-15.6,-1.6,-2.4,-6,5.6,-7,0.6,1.4,0,0.6,2.2,0.9,-0.2,-0.4,0.9,1.2,-0.9,0.3,0.9,0,-0.1,-0.1,0.5,-0.1,-0.8,-0.8,0.8,-0.1,0.2,0,0.5,-0.1,0.3,0.2,0,0.2,0,-0.1,0.1,0.3,-0.3,0,0.3,-0.1,0.1,-0.1,0.1,0,0.1,0.1,0,-0.3,0,-0.1,-0.1,0,0,0,0,0,0,0,-0.1,0,0,-0.1,-0.1,-0.1,-0.1,0,0,0,0,0,0,0.1,0,0,0,-0.1,0,-0.1],hd:[0,0,-21.5,0,-27.7,-12.1,0,4,-0.3,-4.1,0,-1.1,4.1,1.6,-4.4,0,-0.5,2.2,0.4,1.7,1.9,0,0.3,-1.6,-0.4,0.9,0.7,0.9,0,0.6,0.5,-0.8,0,-1,0.6,-0.2,0,-0.2,0.5,-0.4,0.4,-0.5,-0.6,0.3,0.2,0,-0.3,0.3,-0.3,0.3,0.2,-0.1,-0.2,0.4,0.1,0,0,0,-0.2,0.1,-0.1,0.1,0,-0.1,0.2,0,0,0,0.1,0,0.1,0,0,0.1,0,0,0,0,0,0,0,-0.1,0.1,0,0,0,0,0,0,0,-0.1]};
+function declination(latDeg, lonDeg, altKm, year) {
+  const N = 12, a = 6371.2, A = 6378.137, f = 1 / 298.257223563, e2 = f * (2 - f);
+  const lat = latDeg * D2R, lon = lonDeg * D2R;
+  const Rc = A / Math.sqrt(1 - e2 * Math.sin(lat) ** 2);
+  const p = (Rc + altKm) * Math.cos(lat), z = (Rc * (1 - e2) + altKm) * Math.sin(lat);
+  const r = Math.hypot(p, z), latc = Math.asin(z / r);
+  const ct = Math.sin(latc), st = Math.cos(latc);        // cos/sin of geocentric colatitude
+  const dt = year - WMM.epoch;
+  const P = [], dP = [], S = [];
+  for (let n = 0; n <= N; n++) { P.push([]); dP.push([]); S.push([]); }
+  P[0][0] = 1; dP[0][0] = 0; S[0][0] = 1;
+  for (let n = 1; n <= N; n++) {
+    S[n][0] = S[n - 1][0] * (2 * n - 1) / n;
+    for (let m = 1; m <= n; m++) S[n][m] = S[n][m - 1] * Math.sqrt((n - m + 1) * (m === 1 ? 2 : 1) / (n + m));
+    for (let m = 0; m <= n; m++) {
+      if (n === m) {
+        P[n][m] = st * P[n - 1][m - 1]; dP[n][m] = st * dP[n - 1][m - 1] + ct * P[n - 1][m - 1];
+      } else {
+        const K = n > 1 ? ((n - 1) ** 2 - m * m) / ((2 * n - 1) * (2 * n - 3)) : 0;
+        const p2 = m <= n - 2 ? P[n - 2][m] : 0, d2 = m <= n - 2 ? dP[n - 2][m] : 0;
+        P[n][m] = ct * P[n - 1][m] - K * p2;
+        dP[n][m] = ct * dP[n - 1][m] - st * P[n - 1][m] - K * d2;
+      }
+    }
+  }
+  let X = 0, Y = 0, Z = 0;
+  for (let n = 1; n <= N; n++) {
+    const ar = (a / r) ** (n + 2);
+    for (let m = 0; m <= n; m++) {
+      const i = n * (n + 1) / 2 + m;
+      const g = (WMM.g[i] + dt * WMM.gd[i]) * S[n][m], h = (WMM.h[i] + dt * WMM.hd[i]) * S[n][m];
+      const cm = Math.cos(m * lon), sm = Math.sin(m * lon);
+      X += ar * (g * cm + h * sm) * dP[n][m];
+      if (st > 1e-9) Y += ar * m * (g * sm - h * cm) * P[n][m] / st;
+      Z -= (n + 1) * ar * (g * cm + h * sm) * P[n][m];
+    }
+  }
+  const psi = latc - lat;                                 // rotate to geodetic frame
+  const Xg = X * Math.cos(psi) - Z * Math.sin(psi);
+  return Math.atan2(Y, Xg) * R2D;
+}
+//#ENDCORE
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const LS = 'wheresThat.v1';
+const defaults = { eye: 2, maxKm: 150, fov: 68, units: /^en-(US|LR|MM)/.test(navigator.language) ? 'imp' : 'met', dec: '', lock: false, manual: false, cal: 0, calAt: 0 };
+let cfg = { ...defaults };
+try { Object.assign(cfg, JSON.parse(localStorage.getItem(LS) || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch (e) {} };
+
+// live sensor state
+const S = { R: null, offset: null, compass: null, compassAcc: null, abs: false, oriAt: 0,
+  lat: null, lon: null, acc: null, decl: 0, manualPos: false };
+const T = makeTerrain(url => new Promise((res, rej) => {
+  const img = new Image(); img.crossOrigin = 'anonymous';
+  img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); res(x.getImageData(0, 0, 256, 256).data); };
+  img.onerror = rej; setTimeout(rej, 20000); img.src = url;
+}));
+
+/* ---------- formatting ---------- */
+const DIRS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+const card = a => DIRS[Math.round(wrap360(a) / 22.5) % 16];
+const imp = () => cfg.units === 'imp';
+const fmtD = m => imp() ? (m < 1609 ? Math.round(m * 3.281).toLocaleString() + ' ft' : (m / 1609.344).toFixed(m < 16093 ? 2 : 1) + ' mi')
+  : (m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(m < 10000 ? 2 : 1) + ' km');
+const fmtH = m => imp() ? Math.round(m * 3.281).toLocaleString() + ' ft' : Math.round(m).toLocaleString() + ' m';
+let toastT;
+function toast(msg, ms = 3200) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', ms); }
+
+/* ---------- orientation ---------- */
+const decl = () => cfg.dec !== '' && isFinite(+cfg.dec) ? +cfg.dec : S.decl;
+function onOri(e, absolute) {
+  if (e.alpha == null || cfg.manual) return;
+  if (!absolute && S.abs && e.webkitCompassHeading == null) return;   // prefer the absolute stream on Android
+  if (absolute) S.abs = true;
+  S.R = rotMat(e.alpha, e.beta, e.gamma); S.oriAt = performance.now();
+  if (e.webkitCompassHeading != null && e.webkitCompassHeading >= 0) {     // iPhone: magnetic heading + gyro frame
+    S.compassAcc = e.webkitCompassAccuracy;
+    if (cfg.lock && cfg.calAt && S.offset != null) return;
+    const cam = azEl(mulMV(S.R, [0, 0, -1]));
+    const ref = Math.abs(cam.el) < 50 ? cam.az : azEl(mulMV(S.R, [0, 1, 0])).az;
+    const m = wrap180(e.webkitCompassHeading - ref);
+    S.offset = S.offset == null ? m : wrap180(S.offset + 0.06 * wrap180(m - S.offset));
+  } else if (absolute) { S.offset = 0; S.compassAcc = null; }
+}
+addEventListener('deviceorientationabsolute', e => onOri(e, true));
+addEventListener('deviceorientation', e => onOri(e, false));
+
+// current rotation matrix + heading offset (sensor or manual)
+function pose() {
+  if (cfg.manual) {
+    // manual: upright phone, heading/tilt from sliders, expressed as true bearing
+    return { R: rotMat(-(+$('mHdg').value), 90 + (+$('mPit').value), 0), off: 0, manual: true };
+  }
+  if (!S.R) return null;
+  return { R: S.R, off: (S.offset || 0) + decl() + (cfg.cal || 0) };
+}
+function screenAngle() { return (screen.orientation && screen.orientation.angle) ?? (window.orientation || 0); }
+
+/* ---------- camera ---------- */
+const video = $('video'), cam = $('cam'), frozen = $('frozen');
+let frozenSnap = null;
+function viewGeom() {
+  const W = video.videoWidth || innerWidth, H = video.videoHeight || innerHeight;
+  const vw = cam.clientWidth, vh = cam.clientHeight, s = Math.max(vw / W, vh / H);
+  return { W, H, vw, vh, s };
+}
+function snapshot() {
+  const p = pose(); if (!p) return null;
+  return { ...p, angle: screenAngle(), g: viewGeom() };
+}
+// screen point -> true azimuth & elevation
+function aim(snap, x, y) {
+  const { W, H, vw, vh, s } = snap.g;
+  const f = (Math.max(W, H) / 2) / Math.tan(cfg.fov / 2 * D2R);
+  const a = (x - vw / 2) / s, b = -(y - vh / 2) / s;
+  const r = azEl(mulMV(snap.R, screenRay(a, b, f, snap.manual ? 0 : snap.angle)));
+  return { az: wrap360(r.az + snap.off), el: r.el };
+}
+
+/* ---------- HUD loop ---------- */
+function hud() {
+  const p = pose();
+  if (p) {
+    const g = { W: 1, H: 1, vw: 0, vh: 0, s: 1 };
+    const r = aim({ ...p, angle: screenAngle(), g }, 0, 0);
+    $('hdg').innerHTML = Math.round(r.az) + '°<small>' + card(r.az) + '</small>';
+    $('pitch').textContent = (r.el >= 0 ? 'Tilt +' : 'Tilt ') + r.el.toFixed(1) + '°' + (Math.abs(r.el) > 25 ? ' · hold the phone more upright' : '');
+  }
+  const gc = $('cGps');
+  if (S.lat == null) { gc.textContent = 'GPS waiting'; gc.className = 'chip bad'; }
+  else { gc.textContent = S.manualPos ? 'Position set by hand' : 'GPS ±' + fmtD(S.acc || 0); gc.className = 'chip ' + (S.acc > 30 && !S.manualPos ? 'bad' : 'ok'); }
+  const cc = $('cCmp');
+  if (cfg.manual) { cc.textContent = 'Manual heading'; cc.className = 'chip'; }
+  else if (!S.R) { cc.textContent = 'No compass yet'; cc.className = 'chip bad'; }
+  else if (S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 15)) { cc.textContent = 'Compass ±' + (S.compassAcc < 0 ? '?' : Math.round(S.compassAcc)) + '° · wave in a figure 8'; cc.className = 'chip bad'; }
+  else { cc.textContent = 'Compass' + (S.compassAcc != null ? ' ±' + Math.round(S.compassAcc) + '°' : ' on'); cc.className = 'chip ok'; }
+  const k = $('cCal');
+  k.hidden = !cfg.calAt; if (cfg.calAt) { k.textContent = 'Calibrated ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°'; k.className = 'chip ok'; }
+  requestAnimationFrame(hud);
+}
+
+/* ---------- map ---------- */
+let map, layers = {}, overlay;
+function ensureMap() {
+  if (map || !window.L) return;
+  const base = {
+    Topo: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap, SRTM | © OpenTopoMap' }),
+    Satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery © Esri' }),
+    Streets: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' })
+  };
+  map = L.map('map', { zoomControl: false, layers: [base.Topo] }).setView(S.lat != null ? [S.lat, S.lon] : [39.5, -98.35], S.lat != null ? 12 : 4);
+  L.control.layers(base, null, { position: 'topright' }).addTo(map);
+  L.control.scale({ imperial: imp(), metric: !imp() }).addTo(map);
+  overlay = L.layerGroup().addTo(map);
+  map.on('click', onMapClick);
+}
+function openSheet(title) {
+  $('shTitle').textContent = title || 'Map';
+  $('sheet').classList.add('open'); ensureMap();
+  setTimeout(() => map && map.invalidateSize(), 300);
+  $('manRow').hidden = !cfg.manual && S.lat != null;
+}
+function closeSheet() { $('sheet').classList.remove('open'); pick = null; $('pickbanner').classList.remove('on'); }
+
+/* ---------- locate ---------- */
+let last = null;          // {az, el, lat, lon}
+async function locate(az, el) {
+  if (S.lat == null) { openSheet('Where are you?'); setPick('pos', 'No GPS fix yet. Tap your own position on the map.'); return; }
+  last = { az, el, lat: S.lat, lon: S.lon };
+  openSheet('Finding the spot…');
+  $('rmain').textContent = 'Tracing your line of sight…'; $('rsub').textContent = card(az) + ' ' + az.toFixed(1) + '°, tilt ' + el.toFixed(2) + '°';
+  const q = { lat: S.lat, lon: S.lon, eyeH: +cfg.eye || 0, az, maxD: Math.max(1, +cfg.maxKm || 150) * 1000 };
+  let r, lo, hi;
+  try {
+    r = await castRay(T, { ...q, el });
+    [lo, hi] = await Promise.all([castRay(T, { ...q, el: el - 0.2 }), castRay(T, { ...q, el: el + 0.2 })]);
+  } catch (e) { $('rmain').textContent = 'Could not load terrain'; $('rsub').textContent = 'Check your connection and try again.'; return; }
+  if (last.az !== az || last.el !== el) return;       // superseded by a newer request
+  showResult(q, el, r, lo, hi);
+}
+function showResult(q, el, r, lo, hi) {
+  ensureMap();
+  if (!map) { const z = { addTo: () => z, bindTooltip: () => z }; window.L = window.L || { polygon: () => z, polyline: () => z, circleMarker: () => z, latLngBounds: () => ({ pad: () => 0 }) }; map = { fitBounds() {}, invalidateSize() {}, setView() {} }; overlay = { clearLayers() {} }; toast('Map could not load; showing the result as text.'); }
+  overlay.clearLayers(); let fit;
+  const me = [q.lat, q.lon];
+  const endD = r.hit ? r.hit.d : q.maxD;
+  // ±1.5° wedge: how much heading error moves the answer sideways
+  const w = 1.5, wd = Math.min(q.maxD, endD * 1.15);
+  L.polygon([me, destPoint(q.lat, q.lon, q.az - w, wd), destPoint(q.lat, q.lon, q.az, wd), destPoint(q.lat, q.lon, q.az + w, wd)],
+    { stroke: false, fillColor: '#ff4d2e', fillOpacity: 0.12, interactive: false }).addTo(overlay);
+  L.polyline([me, destPoint(q.lat, q.lon, q.az, wd)], { color: '#ff4d2e', weight: 2, dashArray: '6 6', interactive: false }).addTo(overlay);
+  if (r.hit && lo.hit) {   // stretch of the line the spot could be on if tilt is off by 0.2°
+    const far = hi.hit ? hi.hit.d : q.maxD;
+    L.polyline([destPoint(q.lat, q.lon, q.az, lo.hit.d), destPoint(q.lat, q.lon, q.az, Math.min(far, wd))], { color: '#ff4d2e', weight: 6, opacity: .55, interactive: false }).addTo(overlay);
+  }
+  L.circleMarker(me, { radius: 7, color: '#fff', weight: 2, fillColor: '#3d8bff', fillOpacity: 1 }).addTo(overlay).bindTooltip('You');
+  if (r.hit) {
+    L.circleMarker([r.hit.lat, r.hit.lon], { radius: 10, color: '#fff', weight: 3, fillColor: '#ff4d2e', fillOpacity: 1 }).addTo(overlay);
+    fit = [L.latLngBounds([me, [r.hit.lat, r.hit.lon]]).pad(0.2), { maxZoom: 15 }];
+    $('shTitle').textContent = 'Your spot';
+    $('rmain').textContent = fmtD(r.hit.d) + ' away, ' + card(q.az) + ' ' + Math.round(q.az) + '°';
+    const near = lo.hit ? lo.hit.d : null, farD = hi.hit ? hi.hit.d : null;
+    let sub = 'Ground there: ' + fmtH(r.hit.ground) + ' · ' + r.hit.lat.toFixed(5) + ', ' + r.hit.lon.toFixed(5);
+    if (near != null) sub += '\nIf the tilt reading is off by 0.2°, it could be ' + fmtD(near) + ' to ' + (farD != null ? fmtD(farD) : 'beyond ' + fmtD(q.maxD)) + ' (thick red stretch).';
+    $('rsub').textContent = sub; $('rsub').style.whiteSpace = 'pre-line';
+    const ll = r.hit.lat.toFixed(6) + ',' + r.hit.lon.toFixed(6);
+    $('aApple').href = 'https://maps.apple.com/?ll=' + ll + '&q=Spot&z=14&t=k';
+    $('aGoogle').href = 'https://www.google.com/maps/search/?api=1&query=' + ll;
+    $('rmore').hidden = false;
+  } else {
+    fit = [L.latLngBounds([me, destPoint(q.lat, q.lon, q.az, wd)]).pad(0.15)];
+    $('shTitle').textContent = 'No ground hit';
+    $('rmain').textContent = el > 0.5 ? 'That looks like sky' : 'Nothing within ' + fmtD(q.maxD);
+    $('rsub').textContent = 'Your line of sight did not meet the ground. Aim a little lower, raise the range in Settings, or nudge it below.';
+    $('rmore').hidden = false; $('aApple').removeAttribute('href'); $('aGoogle').removeAttribute('href');
+  }
+  drawProfile(q, el, r);
+  requestAnimationFrame(() => { map.invalidateSize(); map.fitBounds(...fit); });
+}
+function drawProfile(q, el, r) {
+  const c = $('prof'), dpr = devicePixelRatio || 1, Wd = c.clientWidth, Hd = c.clientHeight;
+  c.width = Wd * dpr; c.height = Hd * dpr;
+  const x = c.getContext('2d'); x.scale(dpr, dpr); x.clearRect(0, 0, Wd, Hd);
+  const P = r.profile; if (!P.length) return;
+  const maxD = r.hit ? Math.min(q.maxD, r.hit.d * 1.25) : P[P.length - 1].d;
+  const pts = P.filter(p => p.d <= maxD);
+  const ray = d => r.h0 + d * Math.tan(el * D2R) - drop(d);
+  let lo = Math.min(r.h0, ...pts.map(p => p.g)), hi = Math.max(r.h0, ...pts.map(p => p.g));
+  hi = Math.max(hi, Math.min(ray(r.hit ? r.hit.d : maxD), hi + (hi - lo))); const pad = (hi - lo) * 0.12 + 5; lo -= pad; hi += pad;
+  const X = d => d / maxD * Wd, Y = h => Hd - (h - lo) / (hi - lo) * Hd;
+  x.beginPath(); x.moveTo(0, Hd); pts.forEach(p => x.lineTo(X(p.d), Y(p.g))); x.lineTo(X(pts[pts.length - 1].d), Hd); x.closePath();
+  x.fillStyle = '#26303c'; x.fill();
+  x.lineWidth = 2; x.strokeStyle = '#c9d3dd';
+  for (let i = 1; i < pts.length; i++) if (pts[i].visible) { x.beginPath(); x.moveTo(X(pts[i - 1].d), Y(pts[i - 1].g)); x.lineTo(X(pts[i].d), Y(pts[i].g)); x.stroke(); }
+  x.strokeStyle = '#ff4d2e'; x.setLineDash([5, 4]); x.beginPath(); x.moveTo(0, Y(r.h0));
+  const end = r.hit ? r.hit.d : maxD; for (let d = 0; d <= end; d += end / 60) x.lineTo(X(d), Y(ray(d))); x.stroke(); x.setLineDash([]);
+  x.fillStyle = '#3d8bff'; x.beginPath(); x.arc(3, Y(r.h0), 4, 0, 7); x.fill();
+  if (r.hit) { x.fillStyle = '#ff4d2e'; x.beginPath(); x.arc(X(r.hit.d), Y(r.hit.ground - drop(r.hit.d)), 5, 0, 7); x.fill(); }
+  x.fillStyle = '#9aa6b2'; x.font = '12px Inter,sans-serif'; x.fillText(fmtD(maxD), Wd - x.measureText(fmtD(maxD)).width - 6, Hd - 6);
+}
+
+/* ---------- map picking: calibration landmark / manual position ---------- */
+let pick = null, calReading = null;
+function setPick(kind, msg) { pick = kind; $('pickbanner').textContent = msg; $('pickbanner').classList.add('on'); }
+function onMapClick(e) {
+  const { lat, lng } = e.latlng;
+  if (pick === 'pos') {
+    S.lat = lat; S.lon = lng; S.acc = 0; S.manualPos = true; updDecl();
+    pick = null; $('pickbanner').classList.remove('on'); overlay.clearLayers();
+    L.circleMarker([lat, lng], { radius: 7, color: '#fff', weight: 2, fillColor: '#3d8bff', fillOpacity: 1 }).addTo(overlay);
+    toast('Position set. Now aim and press the red button.'); closeSheet();
+  } else if (pick === 'cal' && calReading) {
+    const want = bearingTo(calReading.lat, calReading.lon, lat, lng);
+    const delta = wrap180(want - calReading.az);
+    cfg.cal = wrap180((cfg.cal || 0) + delta); cfg.calAt = Date.now(); save();
+    pick = null; $('pickbanner').classList.remove('on'); calReading = null;
+    overlay.clearLayers();
+    L.polyline([[S.lat, S.lon], [lat, lng]], { color: '#3d8bff', weight: 2 }).addTo(overlay);
+    L.circleMarker([lat, lng], { radius: 8, color: '#fff', weight: 2, fillColor: '#3d8bff', fillOpacity: 1 }).addTo(overlay);
+    $('rmain').textContent = 'Calibrated'; $('rsub').textContent = 'Your compass read ' + Math.abs(delta).toFixed(1) + '° ' + (delta > 0 ? 'left' : 'right') + ' of the landmark. That is now corrected (total ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°).';
+    $('rmore').hidden = true;
+  }
+}
+
+/* ---------- position ---------- */
+function updDecl() {
+  const now = new Date(), y = now.getFullYear() + (now - new Date(now.getFullYear(), 0, 1)) / 31557600000;
+  S.decl = declination(S.lat, S.lon, 0, y);
+  $('sDecLbl').textContent = 'Magnetic declination, ° east (automatic here: ' + S.decl.toFixed(1) + '°). Leave empty unless you know better.';
+}
+function startGps() {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.watchPosition(p => {
+    if (S.manualPos) return;
+    const first = S.lat == null;
+    S.lat = p.coords.latitude; S.lon = p.coords.longitude; S.acc = p.coords.accuracy;
+    if (first) { updDecl(); T.preload([[S.lat, S.lon]]); }
+  }, e => toast('Location: ' + e.message + '. You can set your position on the map.'), { enableHighAccuracy: true, maximumAge: 5000 });
+}
+
+/* ---------- start ---------- */
+async function start() {
+  try {
+    if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const r = await DeviceOrientationEvent.requestPermission();
+      if (r !== 'granted') toast('Motion access was not allowed. On iPhone: close the tab, reopen the page and tap Allow.', 6000);
+    }
+  } catch (e) {}
+  startGps();
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    video.srcObject = st; await video.play().catch(() => {});
+  } catch (e) { toast('No camera (' + (e.name || 'blocked') + '). You can still aim with the crosshair.', 5000); }
+  $('start').classList.add('gone');
+  requestAnimationFrame(hud);
+  setTimeout(() => { if (!S.R && !cfg.manual) { cfg.manual = true; save(); applyCfg(); toast('No motion sensors found, so manual mode is on.', 5000); } }, 2500);
+}
+$('startbtn').onclick = start;
+if (!window.isSecureContext) $('warn').textContent = 'This page must be opened over https:// for the camera, GPS and compass to work.';
+
+/* ---------- controls ---------- */
+const hint = $('hint');
+$('go').onclick = () => {
+  const snap = frozenSnap || snapshot();
+  if (!snap) return toast('Waiting for the compass…');
+  const r = aim(snap, snap.g.vw / 2, snap.g.vh / 2);
+  locate(r.az, r.el);
+};
+cam.addEventListener('click', e => {
+  if (e.target.closest('#bar,#manual')) return;
+  const snap = frozenSnap || snapshot(); if (!snap) return toast('Waiting for the compass…');
+  const rect = cam.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const m = $('tapmark'); m.style.left = x + 'px'; m.style.top = y + 'px'; m.style.display = 'block';
+  const r = aim(snap, x, y); locate(r.az, r.el);
+});
+$('bFreeze').onclick = e => {
+  e.stopPropagation();
+  if (frozenSnap) { frozenSnap = null; cam.classList.remove('frozen'); $('bFreeze').classList.remove('on'); $('bFreeze').lastChild.textContent = 'Freeze'; $('tapmark').style.display = 'none'; hint.textContent = 'Aim at a spot, then press the red button'; return; }
+  const snap = snapshot(); if (!snap) return toast('Waiting for the compass…');
+  frozenSnap = snap;
+  const g = snap.g; frozen.width = g.W; frozen.height = g.H;
+  try { frozen.getContext('2d').drawImage(video, 0, 0, g.W, g.H); } catch (er) {}
+  cam.classList.add('frozen'); $('bFreeze').classList.add('on'); $('bFreeze').lastChild.textContent = 'Live';
+  hint.textContent = 'Frozen. Tap the exact spot you mean';
+};
+$('bMap').onclick = e => { e.stopPropagation(); openSheet(last ? 'Your spot' : 'Map'); if (!last && S.lat != null && map) map.setView([S.lat, S.lon], 13); };
+$('shClose').onclick = closeSheet;
+$('bSet').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); };
+$('bCal').onclick = e => { e.stopPropagation(); $('pCal').classList.add('open'); };
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('.panel').classList.remove('open'));
+document.querySelectorAll('.panel').forEach(p => p.addEventListener('click', e => { if (e.target === p) p.classList.remove('open'); }));
+$('bTake').onclick = () => {
+  if (S.lat == null) return toast('Need your position first (GPS or set it on the map).');
+  const snap = snapshot(); if (!snap) return toast('Waiting for the compass…');
+  const r = aim(snap, snap.g.vw / 2, snap.g.vh / 2);
+  calReading = { az: r.az, lat: S.lat, lon: S.lon };
+  $('pCal').classList.remove('open');
+  openSheet('Calibrate'); setPick('cal', 'Now tap the landmark on the map');
+  $('rmain').textContent = 'Reading taken: ' + r.az.toFixed(1) + '°'; $('rsub').textContent = 'Zoom in and tap exactly where the landmark is.'; $('rmore').hidden = true;
+  setTimeout(() => map && map.setView([S.lat, S.lon], 12), 320);
+};
+$('bResetCal').onclick = () => { cfg.cal = 0; cfg.calAt = 0; save(); toast('Calibration cleared'); };
+$('bSetPos').onclick = () => setPick('pos', 'Tap your own position on the map');
+$('bCopy').onclick = async () => {
+  const t = $('rsub').textContent.match(/-?\d+\.\d{5}, -?\d+\.\d{5}/);
+  try { await navigator.clipboard.writeText(t ? t[0] : ''); toast('Coordinates copied'); } catch (e) { toast(t ? t[0] : 'Could not copy'); }
+};
+document.querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
+  if (!last) return; const [k, v] = b.dataset.n.split(':');
+  const az = k === 'az' ? wrap360(last.az + +v) : last.az, el = k === 'el' ? last.el + +v : last.el;
+  locate(az, el);
+});
+['mHdg', 'mPit'].forEach(id => $(id).oninput = () => { $('mHdgV').textContent = (+$('mHdg').value).toFixed(1) + '°'; $('mPitV').textContent = (+$('mPit').value).toFixed(2) + '°'; });
+
+/* ---------- settings ---------- */
+const fields = { sEye: 'eye', sMax: 'maxKm', sFov: 'fov', sUnits: 'units', sDec: 'dec' };
+function applyCfg() {
+  for (const [id, k] of Object.entries(fields)) $(id).value = cfg[k];
+  $('sEye').previousElementSibling.textContent = 'Your eye height above the ground in metres (balcony, roof…)';
+  $('sLock').checked = !!cfg.lock; $('sMan').checked = !!cfg.manual;
+  document.body.classList.toggle('manual', !!cfg.manual);
+}
+for (const [id, k] of Object.entries(fields)) $(id).addEventListener('change', () => { cfg[k] = $(id).value; save(); });
+$('sLock').onchange = () => { cfg.lock = $('sLock').checked; save(); };
+$('sMan').onchange = () => { cfg.manual = $('sMan').checked; save(); applyCfg(); $('manRow').hidden = false; };
+applyCfg();
+}
+</script>
+</body>
+</html>
