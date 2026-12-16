@@ -93,6 +93,8 @@ function hud() {
   else if (!S.R) { cc.textContent = 'No compass yet'; cc.className = 'chip bad'; }
   else if (S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 15)) { cc.textContent = 'Compass ±' + (S.compassAcc < 0 ? '?' : Math.round(S.compassAcc)) + '° · wave in a figure 8'; cc.className = 'chip bad'; }
   else { cc.textContent = 'Compass' + (S.compassAcc != null ? ' ±' + Math.round(S.compassAcc) + '°' : ' on'); cc.className = 'chip ok'; }
+  const hc = $('cHgt');
+  if (S.lat != null) { const g = T.elev(S.lat, S.lon); hc.hidden = false; hc.textContent = (isFinite(g) ? 'Ground ' + fmtH(Math.max(0, g)) + ' + ' : 'Eyes ') + fmtH(+cfg.eye || 0) + ' up'; }
   const k = $('cCal');
   k.hidden = !cfg.calAt; if (cfg.calAt) { k.textContent = 'Calibrated ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°'; k.className = 'chip ok'; }
   requestAnimationFrame(hud);
@@ -285,6 +287,7 @@ $('bFreeze').onclick = e => {
 $('bMap').onclick = e => { e.stopPropagation(); openSheet(last ? 'Your spot' : 'Map'); if (!last && S.lat != null && map) map.setView([S.lat, S.lon], 13); };
 $('shClose').onclick = closeSheet;
 $('bSet').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); };
+$('cHgt').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); setTimeout(() => $('sEye').focus(), 50); };
 $('bCal').onclick = e => { e.stopPropagation(); $('pCal').classList.add('open'); };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('.panel').classList.remove('open'));
 document.querySelectorAll('.panel').forEach(p => p.addEventListener('click', e => { if (e.target === p) p.classList.remove('open'); }));
@@ -312,14 +315,16 @@ document.querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
 ['mHdg', 'mPit'].forEach(id => $(id).oninput = () => { $('mHdgV').textContent = (+$('mHdg').value).toFixed(1) + '°'; $('mPitV').textContent = (+$('mPit').value).toFixed(2) + '°'; });
 
 /* ---------- settings ---------- */
-const fields = { sEye: 'eye', sMax: 'maxKm', sFov: 'fov', sUnits: 'units', sDec: 'dec' };
+const fields = { sMax: 'maxKm', sFov: 'fov', sUnits: 'units', sDec: 'dec' };
+const eyeShow = () => { $('sEye').value = imp() ? Math.round(cfg.eye * 3.281 * 10) / 10 : cfg.eye; $('sEye').previousElementSibling.textContent = 'How high your eyes are above the ground where you stand, in ' + (imp() ? 'feet' : 'metres') + '. Add your floor height if you are on a balcony, roof or upper floor.'; };
+$('sEye').addEventListener('change', () => { const v = +$('sEye').value; if (isFinite(v)) { cfg.eye = imp() ? v / 3.281 : v; save(); } });
 function applyCfg() {
   for (const [id, k] of Object.entries(fields)) $(id).value = cfg[k];
-  $('sEye').previousElementSibling.textContent = 'Your eye height above the ground in metres (balcony, roof…)';
+  eyeShow();
   $('sLock').checked = !!cfg.lock; $('sMan').checked = !!cfg.manual;
   document.body.classList.toggle('manual', !!cfg.manual);
 }
-for (const [id, k] of Object.entries(fields)) $(id).addEventListener('change', () => { cfg[k] = $(id).value; save(); });
+for (const [id, k] of Object.entries(fields)) $(id).addEventListener('change', () => { cfg[k] = $(id).value; save(); if (id === 'sUnits') eyeShow(); });
 $('sLock').onchange = () => { cfg.lock = $('sLock').checked; save(); };
 $('sMan').onchange = () => { cfg.manual = $('sMan').checked; save(); applyCfg(); $('manRow').hidden = false; };
 applyCfg();

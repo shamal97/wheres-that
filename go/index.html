@@ -33,6 +33,7 @@ a{color:#ffb4a5}
 #hdg small{font-size:18px;color:var(--mute);margin-left:6px}
 #pitch{color:var(--mute);font-size:15px;margin-top:4px}
 #chips{display:flex;flex-direction:column;gap:5px;align-items:flex-end}
+#cHgt{pointer-events:auto;color:var(--ink);font:13px Inter,sans-serif;min-height:30px}
 .chip{font-size:13px;padding:3px 9px;border-radius:99px;background:#000a;border:1px solid #fff2;white-space:nowrap}
 .chip.bad{border-color:var(--acc);color:#ffb4a5}.chip.ok{border-color:#3d8bff88}
 #hint{position:absolute;left:50%;top:calc(50% + 52px);transform:translateX(-50%);font-size:14px;padding:6px 12px;border-radius:99px;background:#000b;white-space:nowrap;pointer-events:none}
@@ -85,7 +86,7 @@ a{color:#ffb4a5}
 #start ol{color:#c3cbd3;padding-left:1.2em;margin:0 0 18px}
 #startbtn{width:100%;max-width:420px;min-height:56px;border-radius:16px;background:var(--acc);color:#fff;font-size:18px;font-weight:600}
 #warn{color:#ffb4a5;font-size:14px}
-#toast{position:fixed;left:50%;top:calc(var(--st) + 84px);transform:translateX(-50%);z-index:80;background:#000d;border:1px solid #fff2;padding:10px 14px;border-radius:12px;font-size:14px;max-width:90%;display:none;text-align:center}
+#toast{position:fixed;left:50%;bottom:calc(var(--sb) + 120px);transform:translateX(-50%);z-index:80;background:#000d;border:1px solid #fff2;padding:10px 14px;border-radius:12px;font-size:14px;max-width:90%;display:none;text-align:center}
 .leaflet-container{font:13px Inter,sans-serif}
 @media (prefers-reduced-motion:reduce){#sheet{transition:none}}
 </style>
@@ -120,7 +121,7 @@ a{color:#ffb4a5}
   <div id="hint">Aim at a spot, then press the red button</div>
   <div id="hud">
     <div><div id="hdg" class="big">—</div><div id="pitch">Waiting for sensors</div></div>
-    <div id="chips"><span class="chip" id="cGps">GPS …</span><span class="chip" id="cCmp">Compass …</span><span class="chip" id="cCal" hidden></span></div>
+    <div id="chips"><span class="chip" id="cGps">GPS …</span><span class="chip" id="cCmp">Compass …</span><button class="chip" id="cHgt" hidden aria-label="Set your height above the ground"></button><span class="chip" id="cCal" hidden></span></div>
   </div>
   <div id="manual">
     <label>Heading <input id="mHdg" type="range" min="0" max="360" step=".1" value="0"><b id="mHdgV">0°</b></label>
@@ -157,7 +158,7 @@ a{color:#ffb4a5}
 
 <div class="panel" id="pSet"><div class="card">
   <h2>Settings <button class="x" data-close aria-label="Close settings"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
-  <label class="f"><span>Your eye height above the ground (balcony, roof, hill top…)</span><input id="sEye" type="number" inputmode="decimal" step="any"></label>
+  <label class="f"><span>Your eye height above the ground</span><input id="sEye" type="number" inputmode="decimal" step="any"></label>
   <label class="f"><span>Look up to this far (km)</span><input id="sMax" type="number" inputmode="decimal" min="1" max="300" step="any"></label>
   <label class="f"><span>Camera field of view across the long side (°). Only matters when you tap away from the crosshair.</span><input id="sFov" type="number" inputmode="decimal" min="20" max="120" step="any"></label>
   <label class="f"><span>Units</span><select id="sUnits"><option value="imp">Miles and feet</option><option value="met">Kilometres and metres</option></select></label>
@@ -461,6 +462,8 @@ function hud() {
   else if (!S.R) { cc.textContent = 'No compass yet'; cc.className = 'chip bad'; }
   else if (S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 15)) { cc.textContent = 'Compass ±' + (S.compassAcc < 0 ? '?' : Math.round(S.compassAcc)) + '° · wave in a figure 8'; cc.className = 'chip bad'; }
   else { cc.textContent = 'Compass' + (S.compassAcc != null ? ' ±' + Math.round(S.compassAcc) + '°' : ' on'); cc.className = 'chip ok'; }
+  const hc = $('cHgt');
+  if (S.lat != null) { const g = T.elev(S.lat, S.lon); hc.hidden = false; hc.textContent = (isFinite(g) ? 'Ground ' + fmtH(Math.max(0, g)) + ' + ' : 'Eyes ') + fmtH(+cfg.eye || 0) + ' up'; }
   const k = $('cCal');
   k.hidden = !cfg.calAt; if (cfg.calAt) { k.textContent = 'Calibrated ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°'; k.className = 'chip ok'; }
   requestAnimationFrame(hud);
@@ -653,6 +656,7 @@ $('bFreeze').onclick = e => {
 $('bMap').onclick = e => { e.stopPropagation(); openSheet(last ? 'Your spot' : 'Map'); if (!last && S.lat != null && map) map.setView([S.lat, S.lon], 13); };
 $('shClose').onclick = closeSheet;
 $('bSet').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); };
+$('cHgt').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); setTimeout(() => $('sEye').focus(), 50); };
 $('bCal').onclick = e => { e.stopPropagation(); $('pCal').classList.add('open'); };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('.panel').classList.remove('open'));
 document.querySelectorAll('.panel').forEach(p => p.addEventListener('click', e => { if (e.target === p) p.classList.remove('open'); }));
@@ -680,14 +684,16 @@ document.querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
 ['mHdg', 'mPit'].forEach(id => $(id).oninput = () => { $('mHdgV').textContent = (+$('mHdg').value).toFixed(1) + '°'; $('mPitV').textContent = (+$('mPit').value).toFixed(2) + '°'; });
 
 /* ---------- settings ---------- */
-const fields = { sEye: 'eye', sMax: 'maxKm', sFov: 'fov', sUnits: 'units', sDec: 'dec' };
+const fields = { sMax: 'maxKm', sFov: 'fov', sUnits: 'units', sDec: 'dec' };
+const eyeShow = () => { $('sEye').value = imp() ? Math.round(cfg.eye * 3.281 * 10) / 10 : cfg.eye; $('sEye').previousElementSibling.textContent = 'How high your eyes are above the ground where you stand, in ' + (imp() ? 'feet' : 'metres') + '. Add your floor height if you are on a balcony, roof or upper floor.'; };
+$('sEye').addEventListener('change', () => { const v = +$('sEye').value; if (isFinite(v)) { cfg.eye = imp() ? v / 3.281 : v; save(); } });
 function applyCfg() {
   for (const [id, k] of Object.entries(fields)) $(id).value = cfg[k];
-  $('sEye').previousElementSibling.textContent = 'Your eye height above the ground in metres (balcony, roof…)';
+  eyeShow();
   $('sLock').checked = !!cfg.lock; $('sMan').checked = !!cfg.manual;
   document.body.classList.toggle('manual', !!cfg.manual);
 }
-for (const [id, k] of Object.entries(fields)) $(id).addEventListener('change', () => { cfg[k] = $(id).value; save(); });
+for (const [id, k] of Object.entries(fields)) $(id).addEventListener('change', () => { cfg[k] = $(id).value; save(); if (id === 'sUnits') eyeShow(); });
 $('sLock').onchange = () => { cfg.lock = $('sLock').checked; save(); };
 $('sMan').onchange = () => { cfg.manual = $('sMan').checked; save(); applyCfg(); $('manRow').hidden = false; };
 applyCfg();
