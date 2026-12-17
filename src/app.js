@@ -23,13 +23,40 @@ function eyeInfo() {
   const g = S.lat != null ? T.elev(S.lat, S.lon) : NaN;
   const hc = cfg.hCal;      // height measured by sighting a spot on the ground
   if (hc && S.lat != null && distance(hc.lat, hc.lon, S.lat, S.lon) < 120) return { h: hc.h, src: 'measured', acc: hc.acc, ground: g };
+  const B = bldg.h > 0 ? bldg.h : null;          // height of the building you are in (map data)
   if (alts.length && isFinite(g)) {
-    let w = 0, s = 0, a2 = 0;
-    for (const r of alts) { const k = 1 / (r.acc * r.acc); w += k; s += k * r.alt; }
-    const alt = s / w, acc = Math.sqrt(1 / w);
-    return { h: Math.max(1.6, alt - Math.max(0, g) + 1.2), src: 'GPS', acc, ground: g };
+    // robust average: drop readings far from the median, weight the rest by accuracy
+    const sorted = alts.map(r => r.alt).sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+    let w = 0, s = 0;
+    for (const r of alts) { if (Math.abs(r.alt - med) > Math.max(15, 2 * r.acc)) continue; const k = 1 / (r.acc * r.acc); w += k; s += k * r.alt; }
+    if (!w) { w = 1; s = med; }
+    const alt = s / w, acc = Math.max(3, Math.sqrt(1 / w));
+    let h = alt - Math.max(0, g) + 1.2;
+    if (B) h = Math.min(h, B + 2);               // cannot be above your own roof
+    return { h: Math.max(1.6, h), src: 'GPS', acc, ground: g, B };
   }
+  if (B && B > 8) return { h: B / 2, src: 'building', acc: B / 2, ground: g, B };   // somewhere inside a tall building
   return { h: 1.6, src: 'estimate', acc: 0, ground: g };
+}
+
+/* building at your position from OpenStreetMap (height or number of floors) */
+const bldg = { h: 0, at: null, busy: false };
+async function lookBuilding(lat, lon) {
+  if (bldg.busy || (bldg.at && distance(bldg.at[0], bldg.at[1], lat, lon) < 60)) return;
+  bldg.busy = true; bldg.at = [lat, lon];
+  try {
+    const q = `[out:json][timeout:10];way["building"](around:12,${lat.toFixed(6)},${lon.toFixed(6)});out tags 10;`;
+    const r = await fetch('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q));
+    const j = await r.json(); let best = 0;
+    for (const e of j.elements || []) {
+      const tg = e.tags || {}, hh = parseFloat(String(tg.height || '').replace(',', '.'));
+      const lv = parseFloat(tg['building:levels']);
+      const v = isFinite(hh) && hh > 0 ? hh : isFinite(lv) && lv > 0 ? lv * 3.3 + 2 : 0;
+      best = Math.max(best, v);
+    }
+    bldg.h = best;
+  } catch (e) { bldg.at = null; }
+  bldg.busy = false;
 }
 
 /* ---------- formatting ---------- */
@@ -111,7 +138,7 @@ function hud() {
   else if (S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 15)) { cc.textContent = 'Compass ±' + (S.compassAcc < 0 ? '?' : Math.round(S.compassAcc)) + '° · wave in a figure 8'; cc.className = 'chip bad'; }
   else { cc.textContent = 'Compass' + (S.compassAcc != null ? ' ±' + Math.round(S.compassAcc) + '°' : ' on'); cc.className = 'chip ok'; }
   const hc = $('cHgt');
-  if (S.lat != null) { const e = eyeInfo(); hc.hidden = false; hc.textContent = fmtH(e.h) + ' up' + (e.src === 'GPS' ? ' (GPS ±' + fmtH(e.acc) + ')' : e.src === 'measured' ? ' (measured ±' + fmtH(e.acc) + ')' : e.src === 'estimate' ? ' · height unknown, tap to measure' : ' (set by you)'); hc.className = 'chip ' + (e.src === 'estimate' || (e.src === 'GPS' && e.acc > 25) ? 'bad' : 'ok'); }
+  if (S.lat != null) { const e = eyeInfo(); hc.hidden = false; hc.textContent = e.src === 'estimate' ? 'Height: working it out…' : e.src === 'building' ? 'Up to ' + fmtH(e.B) + ' up (building), refining…' : fmtH(e.h) + ' up · auto ±' + fmtH(e.acc); hc.className = 'chip ok'; }
   const k = $('cCal');
   k.hidden = !cfg.calAt; if (cfg.calAt) { k.textContent = 'Calibrated ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°'; k.className = 'chip ok'; }
   requestAnimationFrame(hud);
@@ -242,7 +269,7 @@ function onMapClick(e) {
       // uncertainty from 0.2° of tilt error and ~1% of the distance
       const acc = Math.abs(d * (Math.tan((calReading.el - 0.2) * D2R) - Math.tan(calReading.el * D2R))) + 3;
       if (h > 0 && h < 2000) { cfg.hCal = { h, acc, lat: calReading.lat, lon: calReading.lon, at: Date.now() }; hMsg = ' Your height is measured: ' + fmtH(h) + ' above the ground (±' + fmtH(acc) + ').'; }
-    } else if (calReading.el >= -0.4) hMsg = ' To also measure your height, calibrate on a spot on the ground below the horizon (a street corner, a building\'s base).';
+    }
     save();
     pick = null; $('pickbanner').classList.remove('on'); calReading = null;
     overlay.clearLayers();
@@ -270,6 +297,7 @@ function startGps() {
     const al = p.coords.altitude, aa = p.coords.altitudeAccuracy;
     if (iOS && al != null && aa != null && aa > 0 && aa <= 80) { alts.push({ alt: al, acc: aa }); if (alts.length > 40) alts.shift(); }
     if (first) { updDecl(); T.preload([[S.lat, S.lon]]); }
+    lookBuilding(S.lat, S.lon);
   }, e => toast('Location: ' + e.message + '. You can set your position on the map.'), { enableHighAccuracy: true, maximumAge: 5000 });
 }
 
@@ -321,7 +349,7 @@ $('bFreeze').onclick = e => {
 $('bMap').onclick = e => { e.stopPropagation(); openSheet(last ? 'Your spot' : 'Map'); if (!last && S.lat != null && map) map.setView([S.lat, S.lon], 13); };
 $('shClose').onclick = closeSheet;
 $('bSet').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); };
-$('cHgt').onclick = e => { e.stopPropagation(); $('pCal').classList.add('open'); };
+$('cHgt').onclick = e => e.stopPropagation();
 $('bCal').onclick = e => { e.stopPropagation(); $('pCal').classList.add('open'); };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('.panel').classList.remove('open'));
 document.querySelectorAll('.panel').forEach(p => p.addEventListener('click', e => { if (e.target === p) p.classList.remove('open'); }));
