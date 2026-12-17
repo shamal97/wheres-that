@@ -19,15 +19,17 @@ const T = makeTerrain(url => new Promise((res, rej) => {
 const alts = [];                      // recent {alt, acc}
 const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function eyeInfo() {
-  if (cfg.eyeOv !== '' && isFinite(+cfg.eyeOv)) return { h: +cfg.eyeOv, src: 'set by you' };
+  if (cfg.eyeOv !== '' && isFinite(+cfg.eyeOv)) return { h: +cfg.eyeOv, src: 'set by you', acc: 0 };
   const g = S.lat != null ? T.elev(S.lat, S.lon) : NaN;
+  const hc = cfg.hCal;      // height measured by sighting a spot on the ground
+  if (hc && S.lat != null && distance(hc.lat, hc.lon, S.lat, S.lon) < 120) return { h: hc.h, src: 'measured', acc: hc.acc, ground: g };
   if (alts.length && isFinite(g)) {
     let w = 0, s = 0, a2 = 0;
     for (const r of alts) { const k = 1 / (r.acc * r.acc); w += k; s += k * r.alt; }
     const alt = s / w, acc = Math.sqrt(1 / w);
     return { h: Math.max(1.6, alt - Math.max(0, g) + 1.2), src: 'GPS', acc, ground: g };
   }
-  return { h: 1.6, src: 'estimate', ground: g };
+  return { h: 1.6, src: 'estimate', acc: 0, ground: g };
 }
 
 /* ---------- formatting ---------- */
@@ -109,7 +111,7 @@ function hud() {
   else if (S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 15)) { cc.textContent = 'Compass ±' + (S.compassAcc < 0 ? '?' : Math.round(S.compassAcc)) + '° · wave in a figure 8'; cc.className = 'chip bad'; }
   else { cc.textContent = 'Compass' + (S.compassAcc != null ? ' ±' + Math.round(S.compassAcc) + '°' : ' on'); cc.className = 'chip ok'; }
   const hc = $('cHgt');
-  if (S.lat != null) { const e = eyeInfo(); hc.hidden = false; hc.textContent = fmtH(e.h) + ' above ground' + (e.src === 'GPS' ? ' (GPS)' : e.src === 'estimate' ? ' (getting altitude…)' : ' (set by you)'); }
+  if (S.lat != null) { const e = eyeInfo(); hc.hidden = false; hc.textContent = fmtH(e.h) + ' up' + (e.src === 'GPS' ? ' (GPS ±' + fmtH(e.acc) + ')' : e.src === 'measured' ? ' (measured ±' + fmtH(e.acc) + ')' : e.src === 'estimate' ? ' · height unknown, tap to measure' : ' (set by you)'); hc.className = 'chip ' + (e.src === 'estimate' || (e.src === 'GPS' && e.acc > 25) ? 'bad' : 'ok'); }
   const k = $('cCal');
   k.hidden = !cfg.calAt; if (cfg.calAt) { k.textContent = 'Calibrated ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°'; k.className = 'chip ok'; }
   requestAnimationFrame(hud);
@@ -145,11 +147,13 @@ async function locate(az, el) {
   last = { az, el, lat: S.lat, lon: S.lon };
   openSheet('Finding the spot…');
   $('rmain').textContent = 'Tracing your line of sight…'; $('rsub').textContent = card(az) + ' ' + az.toFixed(1) + '°, tilt ' + el.toFixed(2) + '°';
-  const q = { lat: S.lat, lon: S.lon, eyeH: eyeInfo().h, az, maxD: Math.max(1, +cfg.maxKm || 150) * 1000 };
+  const E = eyeInfo();
+  const q = { lat: S.lat, lon: S.lon, eyeH: E.h, hAcc: E.acc || 0, az, maxD: Math.max(1, +cfg.maxKm || 150) * 1000 };
   let r, lo, hi;
   try {
     r = await castRay(T, { ...q, el });
-    [lo, hi] = await Promise.all([castRay(T, { ...q, el: el - 0.2 }), castRay(T, { ...q, el: el + 0.2 })]);
+    // near end: tilt 0.2° lower and you 1 sigma lower; far end: the opposite
+    [lo, hi] = await Promise.all([castRay(T, { ...q, el: el - 0.2, eyeH: Math.max(1.6, q.eyeH - q.hAcc) }), castRay(T, { ...q, el: el + 0.2, eyeH: q.eyeH + q.hAcc })]);
   } catch (e) { $('rmain').textContent = 'Could not load terrain'; $('rsub').textContent = 'Check your connection and try again.'; return; }
   if (last.az !== az || last.el !== el) return;       // superseded by a newer request
   showResult(q, el, r, lo, hi);
@@ -177,7 +181,8 @@ function showResult(q, el, r, lo, hi) {
     $('rmain').textContent = fmtD(r.hit.d) + ' away, ' + card(q.az) + ' ' + Math.round(q.az) + '°';
     const near = lo.hit ? lo.hit.d : null, farD = hi.hit ? hi.hit.d : null;
     let sub = 'Ground there: ' + fmtH(r.hit.ground) + ' · ' + r.hit.lat.toFixed(5) + ', ' + r.hit.lon.toFixed(5);
-    if (near != null) sub += '\nIf the tilt reading is off by 0.2°, it could be ' + fmtD(near) + ' to ' + (farD != null ? fmtD(farD) : 'beyond ' + fmtD(q.maxD)) + ' (thick red stretch).';
+    sub += '\nFrom ' + fmtH(q.eyeH) + ' up.';
+    if (near != null) sub += ' Allowing for small tilt' + (q.hAcc ? ' and height' : '') + ' errors it could be ' + fmtD(near) + ' to ' + (farD != null ? fmtD(farD) : 'beyond ' + fmtD(q.maxD)) + ' (thick red stretch).';
     $('rsub').textContent = sub; $('rsub').style.whiteSpace = 'pre-line';
     const ll = r.hit.lat.toFixed(6) + ',' + r.hit.lon.toFixed(6);
     $('aApple').href = 'https://maps.apple.com/?ll=' + ll + '&q=Spot&z=14&t=k';
@@ -228,12 +233,22 @@ function onMapClick(e) {
   } else if (pick === 'cal' && calReading) {
     const want = bearingTo(calReading.lat, calReading.lon, lat, lng);
     const delta = wrap180(want - calReading.az);
-    cfg.cal = wrap180((cfg.cal || 0) + delta); cfg.calAt = Date.now(); save();
+    cfg.cal = wrap180((cfg.cal || 0) + delta); cfg.calAt = Date.now();
+    // height: the sight line hit the ground at the spot you tapped
+    const d = distance(calReading.lat, calReading.lon, lat, lng), gL = Math.max(0, T.elev(lat, lng)), g0 = Math.max(0, T.elev(calReading.lat, calReading.lon));
+    let hMsg = '';
+    if (calReading.el < -0.4 && isFinite(gL) && isFinite(g0) && d > 30) {
+      const h = gL - d * Math.tan(calReading.el * D2R) + drop(d) - g0;
+      // uncertainty from 0.2° of tilt error and ~1% of the distance
+      const acc = Math.abs(d * (Math.tan((calReading.el - 0.2) * D2R) - Math.tan(calReading.el * D2R))) + 3;
+      if (h > 0 && h < 2000) { cfg.hCal = { h, acc, lat: calReading.lat, lon: calReading.lon, at: Date.now() }; hMsg = ' Your height is measured: ' + fmtH(h) + ' above the ground (±' + fmtH(acc) + ').'; }
+    } else if (calReading.el >= -0.4) hMsg = ' To also measure your height, calibrate on a spot on the ground below the horizon (a street corner, a building\'s base).';
+    save();
     pick = null; $('pickbanner').classList.remove('on'); calReading = null;
     overlay.clearLayers();
     L.polyline([[S.lat, S.lon], [lat, lng]], { color: '#3d8bff', weight: 2 }).addTo(overlay);
     L.circleMarker([lat, lng], { radius: 8, color: '#fff', weight: 2, fillColor: '#3d8bff', fillOpacity: 1 }).addTo(overlay);
-    $('rmain').textContent = 'Calibrated'; $('rsub').textContent = 'Your compass read ' + Math.abs(delta).toFixed(1) + '° ' + (delta > 0 ? 'left' : 'right') + ' of the landmark. That is now corrected (total ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°).';
+    $('rmain').textContent = 'Calibrated'; $('rsub').textContent = 'Your compass read ' + Math.abs(delta).toFixed(1) + '° ' + (delta > 0 ? 'left' : 'right') + ' of the landmark. That is now corrected (total ' + (cfg.cal >= 0 ? '+' : '') + cfg.cal.toFixed(1) + '°).' + hMsg;
     $('rmore').hidden = true;
   }
 }
@@ -253,7 +268,7 @@ function startGps() {
     S.lat = p.coords.latitude; S.lon = p.coords.longitude; S.acc = p.coords.accuracy;
     // iPhone reports altitude above sea level, which matches the terrain data
     const al = p.coords.altitude, aa = p.coords.altitudeAccuracy;
-    if (iOS && al != null && aa != null && aa > 0 && aa <= 25) { alts.push({ alt: al, acc: aa }); if (alts.length > 40) alts.shift(); }
+    if (iOS && al != null && aa != null && aa > 0 && aa <= 80) { alts.push({ alt: al, acc: aa }); if (alts.length > 40) alts.shift(); }
     if (first) { updDecl(); T.preload([[S.lat, S.lon]]); }
   }, e => toast('Location: ' + e.message + '. You can set your position on the map.'), { enableHighAccuracy: true, maximumAge: 5000 });
 }
@@ -306,7 +321,7 @@ $('bFreeze').onclick = e => {
 $('bMap').onclick = e => { e.stopPropagation(); openSheet(last ? 'Your spot' : 'Map'); if (!last && S.lat != null && map) map.setView([S.lat, S.lon], 13); };
 $('shClose').onclick = closeSheet;
 $('bSet').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); };
-$('cHgt').onclick = e => { e.stopPropagation(); $('pSet').classList.add('open'); setTimeout(() => $('sEye').focus(), 50); };
+$('cHgt').onclick = e => { e.stopPropagation(); $('pCal').classList.add('open'); };
 $('bCal').onclick = e => { e.stopPropagation(); $('pCal').classList.add('open'); };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('.panel').classList.remove('open'));
 document.querySelectorAll('.panel').forEach(p => p.addEventListener('click', e => { if (e.target === p) p.classList.remove('open'); }));
@@ -314,7 +329,7 @@ $('bTake').onclick = () => {
   if (S.lat == null) return toast('Need your position first (GPS or set it on the map).');
   const snap = snapshot(); if (!snap) return toast('Waiting for the compass…');
   const r = aim(snap, snap.g.vw / 2, snap.g.vh / 2);
-  calReading = { az: r.az, lat: S.lat, lon: S.lon };
+  calReading = { az: r.az, el: r.el, lat: S.lat, lon: S.lon };
   $('pCal').classList.remove('open');
   openSheet('Calibrate'); setPick('cal', 'Now tap the landmark on the map');
   $('rmain').textContent = 'Reading taken: ' + r.az.toFixed(1) + '°'; $('rsub').textContent = 'Zoom in and tap exactly where the landmark is.'; $('rmore').hidden = true;
